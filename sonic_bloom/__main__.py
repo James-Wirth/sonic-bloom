@@ -1,10 +1,12 @@
-"""Entry point for Sonic Bloom."""
+import argparse
+import tomllib
 
-import sys
 
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="sonic-bloom", description="Control Music.app from the terminal.")
+    parser.add_argument("--private", action="store_true", help="Disable learning and local play logging")
+    args = parser.parse_args()
 
-def main():
-    # Suppress PyObjC app icon in the dock
     try:
         from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
         NSApplication.sharedApplication().setActivationPolicy_(NSApplicationActivationPolicyProhibited)
@@ -15,9 +17,12 @@ def main():
     load_dotenv()
 
     from sonic_bloom.app import SonicBloom
-    app = SonicBloom()
     try:
-        app.run()
+        app = SonicBloom()
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SystemExit(f"Could not load ~/.sonic-bloom/config.toml: {exc}") from None
+    try:
+        app.run(private=args.private)
     except KeyboardInterrupt:
         pass
 

@@ -1,11 +1,10 @@
-"""Configuration loading from ~/.sonic-bloom/config.toml with env var overrides."""
-
 from __future__ import annotations
 
 import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 CONFIG_DIR = Path.home() / ".sonic-bloom"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
@@ -22,12 +21,39 @@ _API_KEY_ENV = {
 }
 
 
+def save_provider(provider: str, api_key: str | None = None) -> None:
+    import tomlkit
+
+    document = tomlkit.document()
+    if CONFIG_FILE.exists():
+        document = tomlkit.parse(CONFIG_FILE.read_text(encoding="utf-8"))
+    document["provider"] = provider
+    if api_key:
+        if provider not in document:
+            document[provider] = tomlkit.table()
+        document[provider]["api_key"] = api_key
+
+    content = tomlkit.dumps(document)
+    tomllib.loads(content)
+    write_private(CONFIG_FILE, content)
+
+
+def write_private(destination: Path, content: str) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = NamedTemporaryFile(dir=destination.parent, mode="w", encoding="utf-8", delete=False)
+    path = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(content)
+        path.replace(destination)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
-    """Application configuration with multi-provider support."""
-
     provider: str = "anthropic"
-    model: str = "claude-haiku-4-5-20251001"
+    model: str = PROVIDER_DEFAULTS["anthropic"]["model"]
     api_key: str | None = None
     base_url: str | None = None
     apple_music_key_id: str | None = None
@@ -37,52 +63,30 @@ class Config:
 
     @classmethod
     def load(cls) -> Config:
-        file_vals: dict = {}
-        if CONFIG_FILE.exists():
-            with open(CONFIG_FILE, "rb") as f:
-                file_vals = tomllib.load(f)
+        try:
+            with CONFIG_FILE.open("rb") as file:
+                settings = tomllib.load(file)
+        except FileNotFoundError:
+            settings = {}
 
-        provider = os.environ.get("SONIC_BLOOM_PROVIDER") or file_vals.get("provider", "anthropic")
+        provider = os.getenv("SONIC_BLOOM_PROVIDER") or settings.get("provider", "anthropic")
         defaults = PROVIDER_DEFAULTS.get(provider, {})
-        provider_section = file_vals.get(provider, {})
-        apple_section = file_vals.get("apple_music", {})
-
+        section = settings.get(provider, {})
+        apple = settings.get("apple_music", {})
         env_key = _API_KEY_ENV.get(provider)
-        api_key = (
-            (os.environ.get(env_key) if env_key else None)
-            or provider_section.get("api_key")
-            or file_vals.get("api_key")
-        )
-
-        model = (
-            os.environ.get("SONIC_BLOOM_MODEL")
-            or provider_section.get("model")
-            or file_vals.get("model")
-            or defaults.get("model", "claude-haiku-4-5-20251001")
-        )
-
-        base_url = provider_section.get("base_url") or defaults.get("base_url")
-
-        key_path_raw = (
-            os.environ.get("APPLE_MUSIC_KEY_PATH")
-            or apple_section.get("key_path")
-        )
-
+        key_path = os.getenv("APPLE_MUSIC_KEY_PATH") or apple.get("key_path")
         return cls(
             provider=provider,
-            model=model,
-            api_key=api_key,
-            base_url=base_url,
-            apple_music_key_id=(
-                os.environ.get("APPLE_MUSIC_KEY_ID") or apple_section.get("key_id")
+            model=(
+                os.getenv("SONIC_BLOOM_MODEL") or section.get("model") or settings.get("model")
+                or defaults.get("model", PROVIDER_DEFAULTS["anthropic"]["model"])
             ),
-            apple_music_team_id=(
-                os.environ.get("APPLE_MUSIC_TEAM_ID") or apple_section.get("team_id")
-            ),
-            apple_music_key_path=Path(key_path_raw).expanduser() if key_path_raw else None,
-            storefront=(
-                os.environ.get("APPLE_MUSIC_STOREFRONT") or apple_section.get("storefront", "us")
-            ),
+            api_key=(env_key and os.getenv(env_key)) or section.get("api_key") or settings.get("api_key"),
+            base_url=section.get("base_url") or defaults.get("base_url"),
+            apple_music_key_id=os.getenv("APPLE_MUSIC_KEY_ID") or apple.get("key_id"),
+            apple_music_team_id=os.getenv("APPLE_MUSIC_TEAM_ID") or apple.get("team_id"),
+            apple_music_key_path=Path(key_path).expanduser() if key_path else None,
+            storefront=os.getenv("APPLE_MUSIC_STOREFRONT") or apple.get("storefront", "us"),
         )
 
     @property

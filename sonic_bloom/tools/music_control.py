@@ -1,79 +1,90 @@
-"""Playback control tools."""
-
-from __future__ import annotations
-
 from sonic_bloom.bridge import get_music
-from sonic_bloom.tools import tool, slim_track
+from sonic_bloom.bridge.scripting_bridge import MusicApp
+from sonic_bloom.history import recent_plays
 
 
-@tool(description="Toggle play/pause on Music.app.")
+def _playback(music: MusicApp, status: str, **fields: str) -> dict:
+    result: dict = {"status": status, **fields}
+    if track := music.current_track():
+        result["now_playing"] = track.as_dict()
+    return result
+
+
 def play_pause() -> dict:
-    new_state = get_music().playpause()
-    return {"state": new_state}
+    return {"state": get_music().playpause()}
 
 
-@tool(description="Pause playback.")
 def pause() -> dict:
     get_music().pause()
     return {"status": "paused"}
 
 
-@tool(description="Skip to the next track.")
 def next_track() -> dict:
-    get_music().next_track()
-    track = get_music().current_track()
-    if track:
-        return {"status": "skipped", "now_playing": slim_track(track)}
-    return {"status": "skipped"}
+    music = get_music()
+    music.next_track()
+    return _playback(music, "skipped")
 
 
-@tool(description="Go back to the previous track.")
 def previous_track() -> dict:
-    get_music().previous_track()
-    track = get_music().current_track()
-    if track:
-        return {"status": "previous", "now_playing": slim_track(track)}
-    return {"status": "previous"}
+    music = get_music()
+    music.previous_track()
+    return _playback(music, "previous")
 
 
-@tool(
-    description="Set the playback volume (0-100).",
-    params={"volume": {"type": "integer", "description": "Volume level, 0-100."}},
-    required=["volume"],
-)
 def set_volume(volume: int) -> dict:
-    get_music().set_volume(volume)
-    return {"volume": max(0, min(100, volume))}
+    return {"volume": get_music().set_volume(volume)}
 
 
-@tool(
-    description="Enable or disable shuffle.",
-    params={"enabled": {"type": "boolean", "description": "True to enable shuffle."}},
-    required=["enabled"],
-)
 def set_shuffle(enabled: bool) -> dict:
     get_music().set_shuffle(enabled)
     return {"shuffle": enabled}
 
 
-@tool(
-    description="Set repeat mode: 'off', 'one', or 'all'.",
-    params={"mode": {"type": "string", "enum": ["off", "one", "all"], "description": "Repeat mode."}},
-    required=["mode"],
-)
 def set_repeat(mode: str) -> dict:
     get_music().set_repeat(mode)
     return {"repeat": mode}
 
 
-@tool(
-    description="Play a specific track by its persistent ID (from search results).",
-    params={"persistent_id": {"type": "string", "description": "The track's persistent ID."}},
-    required=["persistent_id"],
-)
 def play_track(persistent_id: str) -> dict:
-    get_music().play_track(persistent_id)
+    music = get_music()
+    music.play_track(persistent_id)
+    return _playback(music, "playing")
+
+
+def get_current_track() -> dict:
     track = get_music().current_track()
-    if track:
-        return {"status": "playing", "now_playing": slim_track(track)}
-    return {"status": "playing"}
+    return track.as_dict() if track else {"status": "nothing playing"}
+
+
+def get_player_state() -> dict:
+    state = get_music().player_state()
+    result = {"state": state.state, "volume": state.volume, "shuffle": state.shuffle, "repeat": state.repeat}
+    if state.current_track:
+        result["current_track"] = state.current_track.as_dict()
+    return result
+
+
+def get_library_stats() -> dict:
+    return get_music().get_library_stats()
+
+
+def recently_played(limit: int = 10) -> dict:
+    tracks = get_music().recently_played(limit=limit)
+    if not tracks and (history := recent_plays(limit)):
+        return {"tracks": history, "source": "app_history"}
+    return {"tracks": [t.as_dict() for t in tracks]}
+
+
+def list_playlists() -> dict:
+    return {"playlists": get_music().list_playlists()}
+
+
+def get_playlist_tracks(playlist_name: str, limit: int = 25) -> dict:
+    tracks = get_music().get_playlist_tracks(playlist_name, limit=limit)
+    return {"playlist": playlist_name, "tracks": [t.as_dict() for t in tracks]}
+
+
+def play_playlist(playlist_name: str) -> dict:
+    music = get_music()
+    music.play_playlist(playlist_name)
+    return _playback(music, "playing", playlist=playlist_name)

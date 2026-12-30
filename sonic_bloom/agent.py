@@ -1,114 +1,91 @@
-"""Provider-agnostic streaming tool-use agent."""
-
-from __future__ import annotations
-
 import json
 from collections.abc import Generator
 from dataclasses import dataclass
 
-from sonic_bloom.providers import Provider, TurnResult
-from sonic_bloom.tools import get_tools, execute
+from sonic_bloom.providers import Provider
 from sonic_bloom.soul.prompts import build_system
+from sonic_bloom.tools import execute, get_tools
 
 MAX_TOOL_ITERATIONS = 10
+MAX_HISTORY_TURNS = 12
 
-
-@dataclass(slots=True)
-class TextDelta:
-    text: str
 
 @dataclass(slots=True)
 class ToolStart:
     name: str
 
+
 @dataclass(slots=True)
 class ToolEnd:
-    name: str
-    result: dict | None = None
-    error: str | None = None
+    result: dict
+
 
 @dataclass(slots=True)
 class AskUser:
     question: str
-    tool_call_id: str
     options: list[str] | None = None
 
-AgentEvent = TextDelta | ToolStart | ToolEnd | AskUser
+
+AgentEvent = str | ToolStart | ToolEnd | AskUser
 
 
 class MusicAgent:
-    """Streaming tool-use agent backed by any Provider."""
-
     def __init__(self, provider: Provider, soul_content: str | None = None):
-        self._provider = provider
+        self.provider = provider
+        self.default_model = provider.model
         self._soul_content = soul_content
+        self._private = False
         self._messages: list[dict] = []
 
-    def chat(self, user_input: str) -> Generator[AgentEvent, str | None, None]:
-        """Send a message and yield events as they stream back.
+    def set_preferences(self, content: str | None, *, private: bool) -> None:
+        self._private = private
+        self._soul_content = None if private else content
 
-        Yields AgentEvent instances. When an AskUser event is yielded,
-        the caller must .send() the user's answer string to resume.
-        """
+    def chat(self, user_input: str) -> Generator[AgentEvent, str | None, None]:
+        start = len(self._messages)
         self._messages.append({"role": "user", "content": user_input})
-        yield from self._run_turn()
+        try:
+            yield from self._run_turn()
+        except BaseException:
+            del self._messages[start:]
+            raise
+
+        prompts = [
+            i for i, msg in enumerate(self._messages)
+            if msg["role"] == "user" and isinstance(msg["content"], str)
+        ]
+        if len(prompts) > MAX_HISTORY_TURNS:
+            del self._messages[:prompts[-MAX_HISTORY_TURNS]]
 
     def _run_turn(self) -> Generator[AgentEvent, str | None, None]:
-        system = build_system(self._soul_content)
-        tools = get_tools()
+        system = build_system(self._soul_content, private=self._private)
+        tools = get_tools(private=self._private)
         for _ in range(MAX_TOOL_ITERATIONS):
-            result: TurnResult = yield from self._wrap_stream(
-                self._provider.stream_turn(
-                    messages=self._messages,
-                    system=system,
-                    tools=tools,
-                )
-            )
-
+            result = yield from self.provider.stream_turn(messages=self._messages, system=system, tools=tools)
             self._messages.append({"role": "assistant", "content": result.content})
-
             if result.stop_reason != "tool_use":
                 return
 
-            tool_results = []
-            for call in result.tool_calls:
-                if call.name == "ask_user":
-                    answer = yield AskUser(
-                        question=call.input.get("question", ""),
-                        tool_call_id=call.id,
-                        options=call.input.get("options"),
-                    )
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": call.id,
-                        "content": f"User answered: {answer or '(no answer)'}",
-                    })
+            results = []
+            for call in result.content:
+                if call["type"] != "tool_use":
                     continue
+                name, args = call["name"], call["input"]
+                if name == "ask_user":
+                    answer = yield AskUser(args.get("question", ""), args.get("options"))
+                    content = f"User answered: {answer or '(no answer)'}"
+                else:
+                    yield ToolStart(name)
+                    try:
+                        if self._private and name == "recently_played":
+                            raise ValueError("Play history is unavailable in private mode")
+                        output = execute(name, args)
+                    except Exception as exc:
+                        output = {"error": str(exc)}
+                    yield ToolEnd(output)
+                    content = json.dumps(output, default=str)
+                results.append({"type": "tool_result", "tool_use_id": call["id"], "content": content})
+            self._messages.append({"role": "user", "content": results})
 
-                yield ToolStart(name=call.name)
-                try:
-                    r = execute(call.name, call.input)
-                    yield ToolEnd(name=call.name, result=r)
-                except Exception as e:
-                    r = {"error": str(e)}
-                    yield ToolEnd(name=call.name, error=str(e))
-                tool_results.append({
-                    "type": "tool_result",
-                    "tool_use_id": call.id,
-                    "content": json.dumps(r, default=str),
-                })
-
-            self._messages.append({"role": "user", "content": tool_results})
-
-    def _wrap_stream(
-        self, gen: Generator[str, None, TurnResult],
-    ) -> Generator[AgentEvent, str | None, TurnResult]:
-        """Wrap a provider's str-yielding generator into AgentEvent yields."""
-        try:
-            while True:
-                yield TextDelta(next(gen))
-        except StopIteration as e:
-            return e.value
-
-    def reset(self):
+    def reset(self) -> None:
         self._messages.clear()

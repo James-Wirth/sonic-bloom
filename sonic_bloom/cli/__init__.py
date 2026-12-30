@@ -1,95 +1,106 @@
-"""Terminal interface for Sonic Bloom."""
-
-from __future__ import annotations
-
+import os
 import queue
+import sys
 
 from rich.console import Console
 
 from sonic_bloom.agent import MusicAgent
 from sonic_bloom.bridge.events import MusicEvent
-from sonic_bloom.cli.commands import handle_command
-from sonic_bloom.cli.display import stream_response, print_status
-from sonic_bloom.history import record_play
-
-HELP_TEXT = """\
-
-  [bold]Sonic Bloom[/] -- AI music assistant for Apple Music
-
-  [dim]Playback[/]
-    [bold cyan]/play[/]     resume          [bold cyan]/pause[/]    pause
-    [bold cyan]/next[/]     next track      [bold cyan]/prev[/]     previous track
-    [bold cyan]/status[/]   now playing
-
-  [dim]Settings[/]
-    [bold cyan]/volume[/]   [dim]<0-100>[/]        [bold cyan]/shuffle[/]  [dim][on|off][/]
-    [bold cyan]/repeat[/]   [dim][off|one|all][/]
-
-  [dim]Info[/]
-    [bold cyan]/history[/]  [dim][count][/]        [bold cyan]/search[/]   [dim]<query>[/]
-    [bold cyan]/playlist[/] [dim][name][/]
-
-  [dim]General[/]
-    [bold cyan]/help[/]    show this message
-    [bold cyan]quit[/]     exit [dim](also: exit, q, ctrl-c)[/]
-
-  Anything else is sent to the AI assistant.
-"""
+from sonic_bloom.cli.commands import handle_command, print_help
+from sonic_bloom.cli.display import print_status, stream_response
+from sonic_bloom.cli.preferences import Preferences
 
 
 class SonicBloomCLI:
-    def __init__(self, console: Console, agent: MusicAgent, event_queue: queue.Queue[MusicEvent]):
+    def __init__(
+        self, console: Console, agent: MusicAgent, event_queue: queue.SimpleQueue[MusicEvent],
+        preferences: Preferences,
+    ):
         self.console = console
         self.agent = agent
         self.event_queue = event_queue
-        self.interaction_count = 0
-        self.interaction_log: list[str] = []
+        self.preferences = preferences
+        self._shown_track: tuple[str, str] | None = None
 
     def loop(self):
+        interactive = self.console.is_terminal and sys.stdin.isatty() and os.getenv("TERM") != "dumb"
+        session = None
         while True:
             self._drain_events()
             try:
-                user_input = self.console.input("[bold cyan]>[/] ").strip()
+                if interactive:
+                    if session is None:
+                        from sonic_bloom.cli.prompt import create_prompt
+                        session = create_prompt(self.preferences.private)
+                    user_input = session.prompt().strip()
+                else:
+                    prompt = "[yellow]private[/] " if self.preferences.private else ""
+                    user_input = self.console.input(prompt + "[bold cyan]>[/] ").strip()
             except (KeyboardInterrupt, EOFError):
                 return
 
+            quitting = user_input.lower() in ("quit", "exit", "q")
+            self._drain_events(display=not quitting)
             if not user_input:
                 continue
-            if user_input.lower() in ("quit", "exit", "q"):
+            if quitting:
                 return
-            if user_input.lower() in ("help", "/help"):
-                self.console.print(HELP_TEXT)
+            if user_input.lower() in ("help", "/help", "/"):
+                print_help(self.console)
                 continue
             if user_input.startswith("/"):
-                handle_command(self.console, user_input)
+                was_private = self.preferences.private
+                if not self.preferences.command(user_input):
+                    handle_command(self.console, user_input, self.agent)
+                elif was_private != self.preferences.private or user_input.split()[0].lower() == "/forget":
+                    session = None
                 self.console.print()
                 continue
 
             self.console.print()
             try:
-                response_text, _, playback_track = stream_response(self.console, self.agent, user_input)
+                response_text, playback_track = stream_response(self.console, self.agent, user_input)
+            except (KeyboardInterrupt, EOFError):
+                self.console.print("  [dim]Cancelled.[/]\n")
+                continue
             except Exception as e:
                 self.console.print(f"  [red]Error: {e}[/]")
                 self.console.print()
                 continue
             self.console.print()
             if playback_track:
-                record_play(playback_track)
+                if self._drain_events(display=False) is None:
+                    self.preferences.observe(MusicEvent(
+                        "Playing", playback_track.get("name"), playback_track.get("artist"),
+                        playback_track.get("album"), playback_track.get("duration")
+                        or (playback_track.get("duration_ms") or 0) / 1000,
+                    ))
                 print_status(self.console, track_data=playback_track)
+                self._shown_track = (playback_track.get("name", ""), playback_track.get("artist", ""))
                 self.console.print()
 
-            self.interaction_count += 1
-            self.interaction_log.append(f"User: {user_input}")
-            if response_text:
-                self.interaction_log.append(f"Assistant: {response_text}")
+            self.preferences.log(user_input, response_text)
 
-    def _drain_events(self):
+    def finish(self) -> None:
+        self._drain_events(display=False)
+        self.preferences.flush()
+
+    def _drain_events(self, *, display: bool = True) -> MusicEvent | None:
         last: MusicEvent | None = None
         while True:
             try:
                 last = self.event_queue.get_nowait()
+                self.preferences.observe(last)
             except queue.Empty:
                 break
-        if last and last.name and last.state == "Playing":
+        if last is None:
+            return
+        if last.state != "Playing" or not last.name:
+            self._shown_track = None
+            return last
+        track = (last.name, last.artist or "")
+        if display and track != self._shown_track:
             print_status(self.console)
             self.console.print()
+            self._shown_track = track
+        return last

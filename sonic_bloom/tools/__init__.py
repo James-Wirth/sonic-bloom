@@ -1,97 +1,77 @@
-"""Decorator-based tool registry."""
+from collections.abc import Callable
+from inspect import Parameter, signature
 
-from __future__ import annotations
+from sonic_bloom.bridge.scripting_bridge import REPEAT_MODES
+from sonic_bloom.tools import music_control as control
+from sonic_bloom.tools import music_search as search
 
-from dataclasses import dataclass
-from typing import Any, Callable
-
-from sonic_bloom.bridge.scripting_bridge import Track
-
-
-@dataclass(frozen=True, slots=True)
-class ToolDef:
-    name: str
-    description: str
-    parameters: dict
-    handler: Callable[..., Any]
-
-
-_REGISTRY: dict[str, ToolDef] = {}
-
-
-def tool(
-    description: str,
-    params: dict | None = None,
-    required: list[str] | None = None,
-):
-    """Register a function as an agent tool."""
-    def decorator(fn: Callable) -> Callable:
-        _REGISTRY[fn.__name__] = ToolDef(
-            name=fn.__name__,
-            description=description,
-            parameters={
-                "type": "object",
-                "properties": params or {},
-                "required": required or [],
-            },
-            handler=fn,
-        )
-        return fn
-    return decorator
-
-
-def get_tools() -> list[dict]:
-    """Return provider-agnostic tool schemas for all registered tools."""
-    return [
-        {"name": t.name, "description": t.description, "parameters": t.parameters}
-        for t in _REGISTRY.values()
-    ]
-
-
-def execute(name: str, args: dict[str, Any]) -> Any:
-    td = _REGISTRY.get(name)
-    if td is None:
-        raise ValueError(f"Unknown tool: {name}")
-    return td.handler(**args)
-
-
-def slim_track(track: Track) -> dict:
-    """Minimal track info for LLM consumption."""
-    return {
-        "name": track.name,
-        "artist": track.artist,
-        "album": track.album,
-        "duration": round(track.duration),
-        "persistent_id": track.persistent_id,
-    }
-
-
-def _ask_user_placeholder(**_: Any) -> None:
-    raise NotImplementedError("ask_user is handled by the agent, not the registry")
-
-
-_REGISTRY["ask_user"] = ToolDef(
-    name="ask_user",
-    description=(
-        "Ask the user a clarifying question when you're unsure. "
-        "Use when: multiple matches found, ambiguous request, or need a preference. "
-        "Do NOT use for straightforward requests — just act. "
-        "When providing options, keep them short and specific (no emoji, no numbering)."
+_HANDLERS: dict[str, Callable] = {}
+_SCHEMAS = [{
+    "name": "ask_user",
+    "description": (
+        "Ask a clarifying question for ambiguous requests or preferences. "
+        "For straightforward requests just act. Keep choices short, without emoji or numbering."
     ),
-    parameters={
+    "parameters": {
         "type": "object",
         "properties": {
             "question": {"type": "string", "description": "A clear, concise question for the user."},
-            "options": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Optional list of choices. Omit for free-text input.",
-            },
+            "options": {"type": "array", "items": {"type": "string"}, "description": "Omit for free text."},
         },
         "required": ["question"],
     },
-    handler=_ask_user_placeholder,
-)
+}]
 
-# Import tool modules to trigger @tool registration
-from sonic_bloom.tools import music_control, music_info, music_search, music_playlists  # noqa: E402, F401
+
+def _register(handler: Callable, description: str) -> None:
+    name = handler.__name__
+    properties = {}
+    required = []
+    for key, param in signature(handler, eval_str=True).parameters.items():
+        field = {"type": {str: "string", int: "integer", bool: "boolean"}[param.annotation]}
+        if param.default is Parameter.empty:
+            required.append(key)
+        elif key == "limit":
+            field["description"] = f"Max results (default {param.default})."
+        if key == "mode":
+            field["enum"] = list(REPEAT_MODES)
+        properties[key] = field
+    _HANDLERS[name] = handler
+    _SCHEMAS.append({
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties, "required": required},
+    })
+
+
+_register(control.play_pause, "Toggle play/pause on Music.app.")
+_register(control.pause, "Pause playback.")
+_register(control.next_track, "Skip to the next track.")
+_register(control.previous_track, "Go back to the previous track.")
+_register(control.set_volume, "Set Music.app playback volume (0-100).")
+_register(control.set_shuffle, "Enable or disable shuffle.")
+_register(control.set_repeat, "Set repeat mode: off, one, or all.")
+_register(control.play_track, "Play a track by its persistent ID from search results.")
+_register(control.get_current_track, "Get the currently playing track.")
+_register(control.get_player_state, "Get the full player state: track, volume, shuffle, repeat.")
+_register(control.get_library_stats, "Get library statistics: track count, total hours.")
+_register(control.recently_played, "Get recently played tracks.")
+_register(search.search_library, "Search the local Music.app library by song, artist or album.")
+_register(search.search_catalog, "Search the Apple Music catalog (requires API credentials).")
+_register(search.search_itunes, "Search iTunes (no auth needed, broader catalog).")
+_register(search.search_and_play, "Play a song directly. Tries library, configured catalog, then iTunes.")
+_register(search.play_from_itunes, "Play an iTunes or catalog store ID. Supply name, artist and album for display.")
+_register(control.list_playlists, "List all user playlists.")
+_register(control.get_playlist_tracks, "Get tracks in a playlist by name.")
+_register(control.play_playlist, "Play a playlist by name.")
+
+_PRIVATE_SCHEMAS = [s for s in _SCHEMAS if s["name"] != "recently_played"]
+
+
+def get_tools(*, private: bool = False) -> list[dict]:
+    return _PRIVATE_SCHEMAS if private else _SCHEMAS
+
+
+def execute(name: str, args: dict) -> dict:
+    if name not in _HANDLERS:
+        raise ValueError(f"Unknown tool: {name}")
+    return _HANDLERS[name](**args)
