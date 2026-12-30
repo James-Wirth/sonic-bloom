@@ -6,7 +6,6 @@ import httpx
 import objc
 from rich.console import Console
 from rich.markup import escape
-from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
@@ -14,6 +13,7 @@ from sonic_bloom.agent import MusicAgent
 from sonic_bloom.bridge import get_music
 from sonic_bloom.bridge.scripting_bridge import REPEAT_MODES, MusicAppError
 from sonic_bloom.cli.display import print_status
+from sonic_bloom.cli.layout import Block
 from sonic_bloom.config import Config
 from sonic_bloom.history import recent_plays
 from sonic_bloom.tools.music_search import _itunes_search
@@ -109,7 +109,7 @@ def _lyrics(console: Console, args: str) -> None:
         return
     lyrics = get_music().current_lyrics()
     if lyrics:
-        console.print(Padding(Text(lyrics), (0, 0, 0, 2), expand=False))
+        console.print(Block(Text(lyrics)))
     else:
         console.print("  [dim]Lyrics unavailable in the terminal. Try the Lyrics button in Music.app.[/]")
 
@@ -158,7 +158,7 @@ def _table(console: Console, rows: Iterable[tuple[str, ...]]) -> None:
         table.add_row(*(Text(cell) for cell in row))
     table.columns[0].style = "bold"
     table.columns[-1].style = "dim"
-    console.print(Padding(table, (0, 0, 0, 2)))
+    console.print(Block(table))
 
 
 def _history(console: Console, args: str) -> None:
@@ -297,8 +297,9 @@ COMMANDS = {
 
 
 def print_help(console: Console) -> None:
-    console.print("\n  [bold]Sonic Bloom[/] -- AI music assistant for Apple Music\n")
+    console.print("  [bold]Sonic Bloom[/] — AI music assistant for Apple Music\n")
     rows = [(f"/{name} {cmd.usage}".rstrip(), cmd.hint) for name, cmd in COMMANDS.items()]
     _table(console, [*rows, ("quit", "Exit · also exit, q or Ctrl-C")])
-    console.print("\n  [dim]/ for commands · ↑/↓ to select · Enter to pick · Tab to fill · Esc to dismiss[/]")
-    console.print("  Anything else is sent to the AI assistant.\n")
+    console.print()
+    console.print(Block("[dim]/ for commands · ↑/↓ to select · Enter to pick · Tab to fill · Esc to dismiss[/]"))
+    console.print("  Anything else is sent to the AI assistant.")

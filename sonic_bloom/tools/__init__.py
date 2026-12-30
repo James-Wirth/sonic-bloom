@@ -9,8 +9,8 @@ _HANDLERS: dict[str, Callable] = {}
 _SCHEMAS = [{
     "name": "ask_user",
     "description": (
-        "Ask a clarifying question for ambiguous requests or preferences. "
-        "For straightforward requests just act. Keep choices short, without emoji or numbering."
+        "Ask the user a question and wait for their answer. The only way to ask anything, including follow-ups. "
+        "Use only when you can't make a sensible choice yourself. Keep choices short, without emoji or numbering."
     ),
     "parameters": {
         "type": "object",
@@ -43,8 +43,8 @@ def _register(handler: Callable, description: str) -> None:
     })
 
 
-_register(control.play_pause, "Toggle play/pause on Music.app.")
-_register(control.pause, "Pause playback.")
+_register(control.resume, "Resume paused playback. Not needed after starting a track or playlist.")
+_register(control.pause, "Pause playback. Only when the user asks.")
 _register(control.next_track, "Skip to the next track.")
 _register(control.previous_track, "Go back to the previous track.")
 _register(control.set_volume, "Set Music.app playback volume (0-100).")

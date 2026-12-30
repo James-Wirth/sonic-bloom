@@ -57,6 +57,17 @@ class OpenAIStreamTests(unittest.TestCase):
             {"role": "user", "content": "hello"},
         ])
 
+    def test_reasoning_is_disabled_only_for_gpt_6(self):
+        for model, effort in (("gpt-6-luna", "none"), ("gpt-4o-mini", None), ("llama3.1", None)):
+            with self.subTest(model=model):
+                self.agent.provider.model = model
+                self.create.return_value = [chunk(text="OK", finish="stop")]
+                list(self.agent.chat("hello"))
+                request = self.create.call_args.kwargs
+                self.assertEqual(request.get("reasoning_effort"), effort)
+                self.assertEqual(request["max_completion_tokens"], 100)
+                self.assertNotIn("max_tokens", request)
+
     def test_empty_stream_has_clear_error(self):
         self.create.return_value = []
         with self.assertRaisesRegex(ValueError, "empty response"):

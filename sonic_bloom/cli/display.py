@@ -5,7 +5,6 @@ from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape
-from rich.padding import Padding
 from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
@@ -13,9 +12,8 @@ from rich.text import Text
 from sonic_bloom.agent import AskUser, MusicAgent, ToolEnd, ToolStart
 from sonic_bloom.bridge import get_music
 from sonic_bloom.bridge.scripting_bridge import MusicAppError
-from sonic_bloom.cli.selection import select
-
-_INDENT = (0, 0, 0, 2)
+from sonic_bloom.cli.layout import Block
+from sonic_bloom.cli.selection import print_question, select
 
 _TOOL_LABELS = {
     "search_library": "Searching library",
@@ -42,12 +40,18 @@ def stream_response(console: Console, agent: MusicAgent, user_input: str) -> tup
     spinner = thinking
 
     @lru_cache(maxsize=1)
-    def formatted(text: str, markdown: bool) -> Padding:
-        return Padding(Markdown(text) if markdown else Text(text, style="dim italic"), _INDENT)
+    def formatted(text: str, markdown: bool) -> Block:
+        return Block(Markdown(text) if markdown else Text(text, style="dim italic"))
 
-    def render() -> Padding:
+    def render() -> Block:
         text = "".join(parts)
-        return formatted(text, used_tool) if text else Padding(spinner, _INDENT)
+        return formatted(text, used_tool) if text else Block(spinner)
+
+    def print_interim() -> None:
+        if text := "".join(parts).strip():
+            console.print(formatted(text, False))
+            console.print()
+        parts.clear()
 
     with closing(agent.chat(user_input)) as gen, Live(
         get_renderable=render, console=console, refresh_per_second=12, transient=True,
@@ -63,9 +67,7 @@ def stream_response(console: Console, agent: MusicAgent, user_input: str) -> tup
                 case str() as text:
                     parts.append(text)
                 case ToolStart(name):
-                    if parts:
-                        console.print(Padding(Text("".join(parts).strip(), style="dim italic"), _INDENT))
-                        parts.clear()
+                    print_interim()
                     used_tool = True
                     label = _TOOL_LABELS.get(name, name.replace("_", " ").title())
                     spinner = Spinner("dots", text=f"[dim]{label}...[/]")
@@ -74,19 +76,18 @@ def stream_response(console: Console, agent: MusicAgent, user_input: str) -> tup
                     spinner = thinking
                 case AskUser(question, options):
                     live.stop()
+                    print_interim()
                     if options:
                         answer = select(console, question, options)
                     else:
-                        console.print(f"\n  [bold yellow]?[/] [bold]{question}[/]")
+                        print_question(console, question)
                         answer = console.input("    [bold cyan]›[/] ").strip()
                         console.print()
                     spinner = thinking
                     live.start()
 
     text = "".join(parts)
-    if text:
-        if used_tool:
-            console.print()
+    if text.strip():
         console.print(formatted(text, True))
     return text, playback_track
 
@@ -120,6 +121,6 @@ def print_status(console: Console, track_data: dict | None = None):
             padding=(0, 1),
             expand=False,
         )
-        console.print(Padding(panel, _INDENT))
+        console.print(Block(panel))
     except MusicAppError as e:
         console.print(f"  [red]{e}[/]")

@@ -3,11 +3,13 @@ import queue
 import sys
 
 from rich.console import Console
+from rich.text import Text
 
 from sonic_bloom.agent import MusicAgent
 from sonic_bloom.bridge.events import MusicEvent
 from sonic_bloom.cli.commands import handle_command, print_help
 from sonic_bloom.cli.display import print_status, stream_response
+from sonic_bloom.cli.layout import Block
 from sonic_bloom.cli.preferences import Preferences
 
 
@@ -40,6 +42,8 @@ class SonicBloomCLI:
                 return
 
             quitting = user_input.lower() in ("quit", "exit", "q")
+            if user_input and not quitting:
+                self.console.print()
             self._drain_events(display=not quitting)
             if not user_input:
                 continue
@@ -47,6 +51,7 @@ class SonicBloomCLI:
                 return
             if user_input.lower() in ("help", "/help", "/"):
                 print_help(self.console)
+                self.console.print()
                 continue
             if user_input.startswith("/"):
                 was_private = self.preferences.private
@@ -57,14 +62,13 @@ class SonicBloomCLI:
                 self.console.print()
                 continue
 
-            self.console.print()
             try:
                 response_text, playback_track = stream_response(self.console, self.agent, user_input)
             except (KeyboardInterrupt, EOFError):
                 self.console.print("  [dim]Cancelled.[/]\n")
                 continue
             except Exception as e:
-                self.console.print(f"  [red]Error: {e}[/]")
+                self.console.print(Block(Text(f"Error: {e}", style="red")))
                 self.console.print()
                 continue
             self.console.print()

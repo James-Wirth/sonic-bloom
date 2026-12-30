@@ -10,8 +10,8 @@ CONFIG_DIR = Path.home() / ".sonic-bloom"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 
 PROVIDER_DEFAULTS = {
-    "anthropic": {"model": "claude-haiku-4-5-20251001"},
-    "openai": {"model": "gpt-4o-mini"},
+    "anthropic": {"model": "claude-haiku-5-5"},
+    "openai": {"model": "gpt-6-luna"},
     "ollama": {"model": "llama3.1", "base_url": "http://localhost:11434/v1"},
 }
 

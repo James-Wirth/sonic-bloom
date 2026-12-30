@@ -10,8 +10,9 @@ def _playback(music: MusicApp, status: str, **fields: str) -> dict:
     return result
 
 
-def play_pause() -> dict:
-    return {"state": get_music().playpause()}
+def resume() -> dict:
+    music = get_music()
+    return {"state": "playing" if music.is_playing() else music.playpause()}
 
 
 def pause() -> dict:

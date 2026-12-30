@@ -38,8 +38,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openai = ["openai>=1.0"]
-all = ["openai>=1.0"]
+openai = ["openai>=1.58.1"]
+all = ["openai>=1.58.1"]
 
 [project.urls]
 Homepage = "https://github.com/James-Wirth/sonic-bloom"

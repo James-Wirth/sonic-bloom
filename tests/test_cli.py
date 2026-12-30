@@ -1,4 +1,5 @@
 import queue
+import re
 import unittest
 from io import StringIO
 from unittest.mock import Mock, patch
@@ -94,6 +95,13 @@ class CommandTests(unittest.TestCase):
             "hello", [{"type": "text", "text": "OK"}], "again",
         ])
 
+    def test_wrapped_questions_keep_their_indent(self):
+        from sonic_bloom.cli.selection import print_question
+
+        self.console.width = 30
+        print_question(self.console, "Which of these [live] songs should I play?")
+        self.assertEqual(self.output.getvalue().splitlines(), ["  ? Which of these [live]", "    songs should I play?"])
+
     def test_stream_renders_by_frame_and_keeps_final_playback_result(self):
         from rich.markdown import Markdown
 
@@ -112,3 +120,59 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(response, ("**song** " * 100, track))
         self.assertIn("song", self.output.getvalue())
         self.assertLess(markdown.call_count, 10)
+
+    def test_blocks_are_separated_by_exactly_one_blank_line(self):
+        from sonic_bloom.agent import AskUser, ToolEnd, ToolStart
+        from sonic_bloom.bridge.events import MusicEvent
+
+        track = {"name": "Title", "artist": "Artist"}
+
+        def chat(_):
+            yield "Let me check."
+            yield AskUser("Which one?", ["A", "B"])
+            yield ToolStart("play_track")
+            yield ToolEnd({"now_playing": track})
+            yield "Now playing."
+
+        self.cli.agent = Mock(chat=chat)
+        self.cli.event_queue.put(MusicEvent("Playing", "Earlier", "Artist"))
+        with (
+            patch("sonic_bloom.cli.selection.read_key", return_value="enter"),
+            patch("sonic_bloom.cli.display.get_music") as music,
+            patch("sonic_bloom.cli.commands.get_music"),
+        ):
+            state = music.return_value.player_state.return_value
+            state.current_track.as_dict.return_value = track
+            inputs = iter(["play", "/pause", "/help", "/unknown", "quit"])
+
+            def typed(_):
+                text = next(inputs)
+                self.output.write(f"> {text}\n")
+                return text
+
+            with patch.object(self.console, "input", side_effect=typed):
+                self.cli.loop()
+        output = self.output.getvalue()
+        self.assertNotIn("\n\n\n", output)
+        self.assertEqual([line for line in output.splitlines() if line != line.rstrip()], [])
+        for text in ("Let me check.", "? Which one?", "Now playing.", "paused"):
+            self.assertRegex(output, rf"\n\n[^\n]*{re.escape(text)}")
+
+    def test_output_fits_narrow_and_wide_terminals(self):
+        from sonic_bloom.cli.layout import MAX_WIDTH, Block
+
+        for width in (24, 80, 200):
+            with self.subTest(width=width):
+                output = StringIO()
+                Console(file=output, width=width).print(Block("word " * 60))
+                lines = output.getvalue().splitlines()
+                self.assertTrue(all(line.startswith("  ") and line == line.rstrip() for line in lines))
+                self.assertLessEqual(max(map(len, lines)), min(width, MAX_WIDTH))
+
+    def test_resume_never_pauses(self):
+        from sonic_bloom.tools import music_control
+
+        with patch.object(music_control, "get_music") as music:
+            music.return_value.is_playing.return_value = True
+            self.assertEqual(music_control.resume(), {"state": "playing"})
+            music.return_value.playpause.assert_not_called()

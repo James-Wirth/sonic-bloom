@@ -24,6 +24,7 @@ BANNER = (
     "  ██████╔╝███████╗╚██████╔╝╚██████╔╝██║ ╚═╝ ██║\n"
     "  ╚═════╝ ╚══════╝ ╚═════╝  ╚═════╝ ╚═╝     ╚═╝"
 )
+BANNER_WIDTH = max(map(len, BANNER.splitlines()))
 
 
 class SonicBloom:
@@ -33,7 +34,7 @@ class SonicBloom:
 
     def run(self, *, private: bool = False) -> None:
         self.console.print()
-        self.console.print(f"[bold #5b4a9e]{BANNER}[/]")
+        self.console.print(f"[bold #5b4a9e]{BANNER if self.console.width >= BANNER_WIDTH else '  Sonic Bloom'}[/]")
         self.console.print("  [dim]AI music assistant for Apple Music[/]")
         self.console.print()
 
@@ -65,10 +66,10 @@ class SonicBloom:
         try:
             m = get_music()
             if not m.is_running:
-                self.console.print("  [yellow]Music.app is not running. Starting it...[/]")
+                self.console.print("  [yellow]Music.app is not running. Starting it...[/]\n")
                 m.activate()
         except Exception:
-            self.console.print("  [yellow]Could not check Music.app status.[/]")
+            self.console.print("  [yellow]Could not check Music.app status.[/]\n")
 
     def _make_provider(self):
         if not self.config.api_key and self.config.provider != "ollama":
@@ -83,7 +84,7 @@ class SonicBloom:
             return None
 
     def _setup(self) -> bool:
-        self.console.print("  [bold]First-run setup[/]")
+        self.console.print("  [bold]First-run setup[/]\n")
 
         try:
             provider = select(self.console, "Choose a provider:", list(PROVIDER_DEFAULTS))

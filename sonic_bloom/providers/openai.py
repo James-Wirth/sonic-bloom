@@ -41,13 +41,17 @@ class OpenAIProvider(Provider):
         self.model = model
         self._max_tokens = max_tokens
 
+    def _reasoning(self) -> dict[str, str]:
+        return {"reasoning_effort": "none"} if self.model.startswith("gpt-6") else {}
+
     def stream_turn(
         self, messages: list[dict], system: str, tools: list[dict],
     ) -> Generator[str, None, TurnResult]:
         stream = self._client.chat.completions.create(
-            model=self.model, max_tokens=self._max_tokens, stream=True,
+            model=self.model, max_completion_tokens=self._max_tokens, stream=True,
             messages=_to_openai_messages(messages, system),
             tools=[{"type": "function", "function": tool} for tool in tools],
+            **self._reasoning(),
         )
         text = []
         pending = {}
@@ -88,6 +92,7 @@ class OpenAIProvider(Provider):
 
     def simple_completion(self, messages: list[dict], system: str | None = None) -> str:
         response = self._client.chat.completions.create(
-            model=self.model, max_tokens=self._max_tokens, messages=_to_openai_messages(messages, system),
+            model=self.model, max_completion_tokens=self._max_tokens,
+            messages=_to_openai_messages(messages, system), **self._reasoning(),
         )
         return response.choices[0].message.content or ""

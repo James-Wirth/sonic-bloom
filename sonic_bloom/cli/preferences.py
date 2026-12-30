@@ -5,6 +5,7 @@ from rich.text import Text
 
 from sonic_bloom.agent import MusicAgent
 from sonic_bloom.bridge.events import MusicEvent
+from sonic_bloom.cli.layout import Block
 from sonic_bloom.history import ListeningHistory
 from sonic_bloom.soul.manager import SoulManager
 
@@ -60,7 +61,7 @@ class Preferences:
         try:
             self.soul.update("\n".join(self.pending), self.agent.provider.simple_completion)
         except Exception:
-            self.console.print("  [dim]Could not update preferences. Saved notes are unchanged.[/]")
+            self.console.print("  [dim]Could not update preferences. Saved notes are unchanged.[/]\n")
             return
         self.pending.clear()
         self._refresh()
@@ -130,12 +131,12 @@ class Preferences:
             table.add_row(f"{number}.", Text(text))
 
         count = len(entries)
-        self.console.print(Panel(
+        self.console.print(Block(Panel(
             table,
             title="Your music profile",
             title_align="left",
             subtitle=f"{count} preference{'s' if count != 1 else ''}",
             border_style="#8873ce",
-            width=min(76, self.console.width),
-        ))
+            width=76,
+        )))
         self.console.print("  [dim]/remember <note> to add  ·  /forget <number> to remove[/]")

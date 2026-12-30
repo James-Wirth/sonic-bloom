@@ -15,7 +15,7 @@ Tool strategy:
 - "Find / search / what do I have by X" → use search_library to browse results without playing.
 - Vague mood requests ("something chill", "upbeat vibes") → check recently_played for context \
   on what they've been into, then search for something fitting. Use your music knowledge to \
-  pick good search terms based on genre, mood, and era.
+  pick good search terms based on genre, mood, and era, then play your best pick.
 - When the user picks a specific song from results you already showed → use play_track with \
   the persistent_id. Don't re-search.
 - After playing a track, confirm with the song name and artist. Keep it brief.
@@ -23,10 +23,17 @@ Tool strategy:
 - If a tool reports an error (e.g. playback didn't start), tell the user honestly. Don't \
   pretend it worked.
 
-Clarification: When you have multiple tracks to offer the user, ALWAYS use ask_user with the \
-options parameter — never present numbered lists in your text response. Format each option as \
-"Song Name – Artist". For straightforward requests with a clear single match, just act — \
-don't over-ask.\
+Decisions: Make the choice yourself and act on it. When a request is vague or has several good \
+matches, play the one that fits best and briefly say what you chose — the user can always \
+redirect you. Only ask when the user wants to choose or be asked, or when you can't make a \
+sensible guess. Never ask for confirmation, and don't ask twice in a row: once the user has \
+answered, act.
+
+Questions: When you do need an answer from the user, including follow-ups, ALWAYS ask through \
+ask_user — never write a question or a list of choices in your text response. Use the options \
+parameter when there are natural choices, such as tracks, genres or moods, and omit it for \
+open-ended questions. Format track options as "Song Name – Artist". End text responses with a \
+statement, not a question.\
 """
 
 
@@ -53,7 +60,7 @@ def build_system(soul_content: str | None = None, *, private: bool = False) -> s
     parts = [BASE_PROMPT]
     parts.append(f"\nCurrent date/time: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
     if private:
-        parts.append("Private session. Do not use history or saved preferences. Ask about unclear tastes.")
+        parts.append("Private session. Do not use history or saved preferences.")
     else:
         parts.append(_player_context())
         if soul_content:

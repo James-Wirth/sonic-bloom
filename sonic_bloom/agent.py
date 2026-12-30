@@ -50,6 +50,10 @@ class MusicAgent:
             del self._messages[start:]
             raise
 
+        for msg in self._messages[start:]:
+            if msg["role"] == "assistant":
+                msg["content"] = [b for b in msg["content"] if b["type"] not in ("thinking", "redacted_thinking")]
+
         prompts = [
             i for i, msg in enumerate(self._messages)
             if msg["role"] == "user" and isinstance(msg["content"], str)
